@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>挿入ソート体験プログラム</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+    /* Interフォントを優先し、日本語はNoto Sans JPで表示 */
+    body {
+        font-family: 'Inter', 'Noto Sans JP', sans-serif;
+    }
+    /* ドラッグ中の要素のスタイル */
+    .bar.dragging {
+        opacity: 0.4;
+        cursor: grabbing;
+    }
+    /* 比較対象の要素（ソート済み部分）のスタイル */
+    .bar.compare {
+        box-shadow: 0 0 0 4px #facc15; /* Tailwindのyellow-400 */
+    }
+    /* 挿入対象の要素のスタイル */
+    .bar.insert-key {
+        box-shadow: 0 0 0 4px #a855f7; /* Tailwindのpurple-500 */
+        transform: translateY(-10px);
+    }
+    /* ソート完了済みの要素のスタイル */
+    .bar.sorted {
+        background-color: #60a5fa !important; /* Tailwindのblue-400 */
+        box-shadow: none;
+        transform: translateY(0);
+    }
+    /* アニメーションを滑らかにするためのトランジション */
+    .bar {
+        transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+</style>
+</head>
+<body class="bg-slate-100 flex items-center justify-center min-h-screen">
+
+<div class="w-full max-w-4xl mx-auto p-4 md:p-8 bg-white rounded-2xl shadow-lg text-center">
+    <h1 class="text-2xl md:text-3xl font-bold text-slate-800 mb-2">挿入ソート体験プログラム</h1>
+    <p class="text-slate-500 mb-8">整列済みの部分に、未整列の要素を1つずつ取り出して適切な場所に挿入していく動きを観察できます。</p>
+
+    <!-- 棒グラフを表示するコンテナ -->
+    <div id="chart-container" class="flex justify-center items-end h-80 md:h-96 border-b-2 border-slate-300 pb-2 bg-slate-50 rounded-lg">
+        <!-- JavaScriptによって棒がここに追加されます -->
+    </div>
+
+    <!-- 操作ボタン -->
+    <div id="controls" class="mt-8 flex flex-wrap justify-center gap-4">
+        <button id="sort-btn" class="px-6 py-3 bg-blue-600 text-white font-bold rounded-lg shadow-md hover:bg-blue-700 active:scale-95 transition-all disabled:bg-slate-400 disabled:cursor-not-allowed">
+            挿入ソート開始
+        </button>
+        <button id="shuffle-btn" class="px-6 py-3 bg-green-600 text-white font-bold rounded-lg shadow-md hover:bg-green-700 active:scale-95 transition-all disabled:bg-slate-400 disabled:cursor-not-allowed">
+            シャッフル
+        </button>
+        <button id="reset-btn" class="px-6 py-3 bg-indigo-600 text-white font-bold rounded-lg shadow-md hover:bg-indigo-700 active:scale-95 transition-all disabled:bg-slate-400 disabled:cursor-not-allowed">
+            リセット
+        </button>
+    </div>
+</div>
+
+<script>
+    const container = document.getElementById('chart-container');
+    const sortBtn = document.getElementById('sort-btn');
+    const shuffleBtn = document.getElementById('shuffle-btn');
+    const resetBtn = document.getElementById('reset-btn');
+
+    // 画像に基づいた初期データ
+    const initialState = [5, 3, 4, 7, 2, 8, 6, 9, 1];
+    let numbers = [...initialState]; // 現在の状態を保持する配列
+    
+    // 数字に対応する色の配列 (Tailwind CSSの色を使用)
+    const colors = [
+        'bg-red-500', 'bg-orange-500', 'bg-amber-500', 'bg-yellow-500', 'bg-lime-500',
+        'bg-green-500', 'bg-emerald-500', 'bg-teal-500', 'bg-cyan-500'
+    ];
+
+    /**
+     * 配列をランダムにシャッフルする関数 (Fisher-Yates shuffle)
+     * @param {Array} array - シャッフル対象の配列
+     */
+    const shuffle = (array) => {
+        for (let i = array.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            [array[i], array[j]] = [array[j], array[i]];
+        }
+    };
+
+    /**
+     * 現在の `numbers` 配列に基づいて棒グラフを生成・再描画する関数
+     */
+    const createBars = () => {
+        container.innerHTML = ''; // コンテナを一度空にする
+        // すべてのハイライトをリセット
+        document.querySelectorAll('.bar').forEach(b => {
+             b.className = b.className.replace(/ (compare|insert-key|sorted)/g, '');
+        });
+        numbers.forEach((num) => {
+            const bar = document.createElement('div');
+            bar.className = `bar w-12 md:w-16 mx-1 text-white text-xl md:text-2xl font-bold rounded-t-md cursor-grab flex items-center justify-center shadow-sm ${colors[num - 1]}`;
+            bar.style.height = `${num * 10}%`;
+            bar.textContent = num;
+            bar.dataset.value = num;
+            bar.draggable = true;
+            container.appendChild(bar);
+        });
+        addDragAndDropHandlers();
+    };
+    
+    /**
+     * 挿入ソートのアルゴリズムをアニメーション付きで実行する関数
+     */
+    const insertionSort = async () => {
+        setButtonsDisabled(true);
+        // 開始前にすべてのハイライトをクリア
+        document.querySelectorAll('.bar').forEach(b => b.classList.remove('sorted', 'insert-key', 'compare'));
+
+        const bars = container.children; // Live HTMLCollection
+        const n = bars.length;
+
+        if (n > 0) {
+            bars[0].classList.add('sorted'); // 最初の要素は初期のソート済み部分
+            await sleep(300);
+        }
+
+        for (let i = 1; i < n; i++) {
+            // keyElementは挿入対象の要素。この時点ではbars[i]に位置する。
+            let keyElement = bars[i];
+            
+            // 挿入するキー要素をハイライトして持ち上げる
+            keyElement.classList.add('insert-key');
+            await sleep(500);
+
+            let j = i - 1;
+            
+            // ソート済み部分(0..i-1)の要素をキーより大きい限り右へずらしていく
+            // 可視化としては、キー要素を左へ移動させていく
+            while (j >= 0) {
+                const compareElement = bars[j];
+                const keyValue = parseInt(keyElement.dataset.value);
+                const compareValue = parseInt(compareElement.dataset.value);
+
+                // ソート済み部分の比較対象をハイライト
+                compareElement.classList.add('compare');
+                await sleep(400);
+
+                if (compareValue > keyValue) {
+                    // 比較対象の方が大きい場合、キー要素をその手前に挿入（左へ移動）
+                    container.insertBefore(keyElement, compareElement);
+                    
+                    // 比較が終わった要素のハイライトを外す
+                    compareElement.classList.remove('compare');
+                    j--;
+                    await sleep(400); // 移動を確認するための待機
+                } else {
+                    // キーを挿入する正しい位置が見つかった
+                    compareElement.classList.remove('compare');
+                    break; // whileループを抜ける
+                }
+            }
+            
+            // キー要素が正しい位置に収まったので、ハイライトを外す
+            keyElement.classList.remove('insert-key');
+            
+            // ソート済み部分が拡大したので、ハイライトを更新
+            for (let k = 0; k <= i; k++) {
+                bars[k].classList.add('sorted');
+            }
+            await sleep(300);
+        }
+
+        // 念のため、最後にすべての要素がソート済みスタイルになっていることを確認
+        document.querySelectorAll('.bar').forEach(b => {
+            b.classList.remove('insert-key', 'compare');
+            b.classList.add('sorted');
+        });
+
+        setButtonsDisabled(false);
+    };
+
+    /**
+     * すべての棒要素にドラッグ＆ドロップのイベントハンドラを設定する関数
+     */
+    const addDragAndDropHandlers = () => {
+        const bars = document.querySelectorAll('.bar');
+        let dragSrcEl = null;
+
+        function handleDragStart(e) {
+            this.classList.add('dragging');
+            dragSrcEl = this;
+            e.dataTransfer.effectAllowed = 'move';
+            e.dataTransfer.setData('text/html', this.innerHTML);
+        }
+
+        function handleDragOver(e) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+            return false;
+        }
+
+        function handleDrop(e) {
+            e.stopPropagation();
+            if (dragSrcEl !== this) {
+                // DOMを直接入れ替え
+                const allBars = Array.from(container.children);
+                const srcIndex = allBars.indexOf(dragSrcEl);
+                const targetIndex = allBars.indexOf(this);
+
+                if (srcIndex < targetIndex) {
+                    container.insertBefore(dragSrcEl, this.nextSibling);
+                } else {
+                    container.insertBefore(dragSrcEl, this);
+                }
+            }
+            return false;
+        }
+
+        function handleDragEnd(e) {
+            this.classList.remove('dragging');
+            // DOMの順序をnumbers配列に反映
+            const updatedBars = Array.from(container.children);
+            numbers = updatedBars.map(bar => parseInt(bar.dataset.value));
+        }
+
+        bars.forEach(bar => {
+            bar.addEventListener('dragstart', handleDragStart, false);
+            bar.addEventListener('dragover', handleDragOver, false);
+            bar.addEventListener('drop', handleDrop, false);
+            bar.addEventListener('dragend', handleDragEnd, false);
+        });
+    };
+
+    /**
+     * 指定されたミリ秒だけ処理を待機する非同期関数
+     */
+    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+
+    /**
+     * ボタンとドラッグ機能の有効/無効を切り替える関数
+     */
+    const setButtonsDisabled = (disabled) => {
+        sortBtn.disabled = disabled;
+        shuffleBtn.disabled = disabled;
+        resetBtn.disabled = disabled;
+        
+        const bars = document.querySelectorAll('.bar');
+        bars.forEach(bar => {
+            bar.draggable = !disabled;
+            bar.style.cursor = disabled ? 'not-allowed' : 'grab';
+        });
+    };
+    
+    /**
+     * グラフをランダムに並び替える関数
+     */
+    const shuffleBars = () => {
+        shuffle(numbers);
+        createBars();
+    };
+
+    /**
+     * グラフを初期配置に戻す関数
+     */
+    const reset = () => {
+        numbers = [...initialState];
+        createBars();
+    };
+
+    // --- イベントリスナーの設定 ---
+    sortBtn.addEventListener('click', insertionSort);
+    shuffleBtn.addEventListener('click', shuffleBars);
+    resetBtn.addEventListener('click', reset);
+
+    // --- 初期化処理 ---
+    createBars();
+
+</script>
+
+</body>
+</html>
